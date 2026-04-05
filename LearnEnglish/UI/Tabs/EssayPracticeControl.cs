@@ -45,8 +45,10 @@ public sealed class EssayPracticeControl : UserControl
         f.Controls.Add(_nudEssay);
         foreach (var preset in new[] { 25, 35, 50 })
         {
-            var b = new Button { Text = preset.ToString(), Width = 48 };
+            var b = new Button { Text = preset.ToString() };
             UiHelpers.StyleGhostButton(b);
+            b.AutoSize = false;
+            b.Width = 48;
             var v = preset;
             b.Click += (_, _) => _nudEssay.Value = v;
             f.Controls.Add(b);

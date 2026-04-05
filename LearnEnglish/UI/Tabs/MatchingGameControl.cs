@@ -8,6 +8,7 @@ public sealed class MatchingGameControl : UserControl
     private readonly VocabularyService _svc;
     private readonly Random _rnd;
     private CheckedListBox _clbMatchSessions = null!;
+    private NumericUpDown _nudPairs = null!;
     private FlowLayoutPanel _matchLeft = null!;
     private FlowLayoutPanel _matchRight = null!;
     private List<MatchTile>? _matchTiles;
@@ -36,12 +37,31 @@ public sealed class MatchingGameControl : UserControl
     private void BuildUi()
     {
         var lay = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
-        lay.RowStyles.Add(new RowStyle(SizeType.Absolute, 100f));
+        lay.RowStyles.Add(new RowStyle(SizeType.Absolute, 120f));
         lay.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         lay.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true };
-        top.Controls.Add(new Label { Text = "Chọn 5 cặp ngẫu nhiên từ phần đã chọn (hoặc tất cả). Click từ Anh rồi click nghĩa để ghép.", AutoSize = true, MaximumSize = new Size(520, 0) });
+        top.Controls.Add(new Label
+        {
+            Text = "Chọn số cặp và phần (để trống phần = tất cả). Click từ Anh rồi click nghĩa để ghép.",
+            AutoSize = true,
+            MaximumSize = new Size(540, 0)
+        });
+        top.Controls.Add(new Label { Text = "Số cặp:", AutoSize = true, Padding = new Padding(12, 8, 6, 0) });
+        _nudPairs = new NumericUpDown { Minimum = 2, Maximum = 50, Value = 5, Width = 56 };
+        top.Controls.Add(_nudPairs);
+        foreach (var preset in new[] { 5, 10, 15 })
+        {
+            var pv = preset;
+            var pb = new Button { Text = preset.ToString() };
+            UiHelpers.StyleGhostButton(pb);
+            pb.AutoSize = false;
+            pb.Width = 44;
+            pb.Click += (_, _) => _nudPairs.Value = pv;
+            top.Controls.Add(pb);
+        }
+
         top.Controls.Add(new Label { Text = "Phần:", AutoSize = true, Padding = new Padding(12, 8, 6, 0) });
         _clbMatchSessions = new CheckedListBox { Width = 300, Height = 80, CheckOnClick = true };
         top.Controls.Add(_clbMatchSessions);
@@ -74,13 +94,21 @@ public sealed class MatchingGameControl : UserControl
     {
         var ids = SessionPicker.GetCheckedSessionIds(_clbMatchSessions, _svc);
         var pool = _svc.GetWordsForQuiz(ids.Count == 0 ? null : ids);
-        if (pool.Count < 5)
+        var want = (int)_nudPairs.Value;
+        if (pool.Count < 2)
         {
-            MessageBox.Show("Cần ít nhất 5 từ trong phạm vi để chơi vòng 5 cặp.", "Thiếu dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("Cần ít nhất 2 từ trong phạm vi đã chọn.", "Thiếu dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var pick = pool.OrderBy(_ => _rnd.Next()).Take(5).ToList();
+        if (want > pool.Count)
+        {
+            MessageBox.Show($"Trong phạm vi chỉ có {pool.Count} từ — giảm «Số cặp» xuống tối đa {pool.Count}.", "Thiếu từ", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _nudPairs.Value = pool.Count;
+            want = pool.Count;
+        }
+
+        var pick = pool.OrderBy(_ => _rnd.Next()).Take(want).ToList();
         _matchLeft.Controls.Clear();
         _matchRight.Controls.Clear();
         _matchTiles = new List<MatchTile>();

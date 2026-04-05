@@ -8,7 +8,13 @@ public sealed class ManageVocabularyControl : UserControl
     private readonly VocabularyService _svc;
     private DataGridView _dgvAll = null!;
     private DataGridView _dgvPending = null!;
+    private ComboBox _cbManageFilterPart = null!;
     private readonly List<PendingWord> _pending = new();
+    private readonly List<WordRow> _manageWordsCache = new();
+    private bool _suppressPendingChonHeaderRefresh;
+
+    private const string ManageFilterAll = "Tất cả từ vựng";
+    private const string ManageFilterUnclassified = "Chưa phân loại";
     private CheckedListBox _clbManageSessions = null!;
     private TextBox _tbNewSession = null!;
     private TextBox _tbManualEnglish = null!;
@@ -78,17 +84,28 @@ public sealed class ManageVocabularyControl : UserControl
         Controls.Add(root);
 
         var left = new GroupBox { Text = "Từ đã lưu trong cơ sở dữ liệu", Dock = DockStyle.Fill, Padding = new Padding(10) };
-        var leftLay = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var leftLay = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        leftLay.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
         leftLay.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
         leftLay.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        var filterRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(0, 0, 0, 4) };
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108f));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        filterRow.Controls.Add(new Label { Text = "Lọc theo phần:", TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, 0);
+        _cbManageFilterPart = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 0, 0) };
+        _cbManageFilterPart.Items.Add(ManageFilterAll);
+        _cbManageFilterPart.SelectedIndex = 0;
+        _cbManageFilterPart.SelectedIndexChanged += OnManageFilterPartChanged;
+        filterRow.Controls.Add(_cbManageFilterPart, 1, 0);
+        leftLay.Controls.Add(filterRow, 0, 0);
         _dgvAll = UiHelpers.CreateWordGrid();
         leftLay.Controls.Add(UiHelpers.MakeButtonRow(new (string text, EventHandler click)[]
         {
             ("Làm mới danh sách", (_, _) => RefreshManageGrid()),
             ("Sửa từ đang chọn", (_, _) => EditSelectedWord()),
             ("Xóa từ đang chọn", (_, _) => DeleteSelectedWord())
-        }), 0, 0);
-        leftLay.Controls.Add(_dgvAll, 0, 1);
+        }), 0, 1);
+        leftLay.Controls.Add(_dgvAll, 0, 2);
         left.Controls.Add(leftLay);
         root.Controls.Add(left, 0, 0);
 
@@ -106,7 +123,7 @@ public sealed class ManageVocabularyControl : UserControl
         };
 
         const int importPendingGridHeight = 280;
-        var importContentHeight = 44 + 112 + 44 + 40 + 156 + 44 + importPendingGridHeight;
+        var importContentHeight = 44 + 112 + 44 + 40 + 156 + 52 + importPendingGridHeight;
         var rt = new TableLayoutPanel
         {
             ColumnCount = 1,
@@ -122,7 +139,7 @@ public sealed class ManageVocabularyControl : UserControl
         rt.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
         rt.RowStyles.Add(new RowStyle(SizeType.Absolute, 40f));
         rt.RowStyles.Add(new RowStyle(SizeType.Absolute, 156f));
-        rt.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
+        rt.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
         rt.RowStyles.Add(new RowStyle(SizeType.Absolute, importPendingGridHeight));
 
         var addSessionRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(0, 2, 0, 4) };
@@ -223,9 +240,17 @@ public sealed class ManageVocabularyControl : UserControl
                 RefreshPendingGrid();
             }
         };
+        var btnSelectAllPending = new Button { Text = "Chọn tất cả", AutoSize = true };
+        UiHelpers.StyleGhostButton(btnSelectAllPending);
+        btnSelectAllPending.Click += (_, _) => SetAllPendingCheckboxes(true);
+        var btnClearPendingChecks = new Button { Text = "Bỏ chọn tất cả", AutoSize = true };
+        UiHelpers.StyleGhostButton(btnClearPendingChecks);
+        btnClearPendingChecks.Click += (_, _) => SetAllPendingCheckboxes(false);
         pendBtn.Controls.Add(btnAddPending);
         pendBtn.Controls.Add(btnRemovePending);
         pendBtn.Controls.Add(btnClearPending);
+        pendBtn.Controls.Add(btnSelectAllPending);
+        pendBtn.Controls.Add(btnClearPendingChecks);
         rt.Controls.Add(pendBtn, 0, 5);
 
         _dgvPending = new DataGridView
@@ -242,13 +267,26 @@ public sealed class ManageVocabularyControl : UserControl
             ScrollBars = ScrollBars.Vertical
         };
         UiHelpers.EnableDoubleBuffer(_dgvPending);
-        _dgvPending.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Chon", HeaderText = "Chọn", FillWeight = 18f, MinimumWidth = 52 });
+        var colChon = new DataGridViewCheckBoxColumn
+        {
+            Name = "Chon",
+            HeaderText = "Chọn",
+            FillWeight = 18f,
+            MinimumWidth = 52,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        };
+        colChon.HeaderCell.ToolTipText = "Bấm vào ô tiêu đề «Chọn» để tick hoặc bỏ tick tất cả các dòng.";
+        _dgvPending.Columns.Add(colChon);
         _dgvPending.Columns.Add("English", "Từ");
         _dgvPending.Columns.Add("PartOfSpeech", "Loại");
         _dgvPending.Columns.Add("Meaning1", "Nghĩa 1");
         _dgvPending.Columns.Add("Meaning2", "Nghĩa 2");
         foreach (DataGridViewColumn col in _dgvPending.Columns)
             col.ReadOnly = col.Name != "Chon";
+        _dgvPending.ColumnHeaderMouseClick += OnPendingGridColumnHeaderMouseClick;
+        _dgvPending.CellPainting += OnPendingGridCellPainting;
+        _dgvPending.CellValueChanged += OnPendingGridCellValueChanged;
+        _dgvPending.CurrentCellDirtyStateChanged += OnPendingGridCurrentCellDirtyStateChanged;
         rt.Controls.Add(_dgvPending, 0, 6);
 
         var bottomCommit = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
@@ -292,18 +330,158 @@ public sealed class ManageVocabularyControl : UserControl
         root.SetColumnSpan(hint, 2);
     }
 
-    private void RefreshManageGrid()
+    private void OnManageFilterPartChanged(object? sender, EventArgs e) => ApplyManageGridFilter();
+
+    private void PopulateManagePartFilterCombo()
     {
-        _dgvAll.Rows.Clear();
-        var list = _svc.GetAllWordsForGrid().ToList();
-        foreach (var w in list)
+        _cbManageFilterPart.SelectedIndexChanged -= OnManageFilterPartChanged;
+        var prev = _cbManageFilterPart.SelectedIndex >= 0
+            ? _cbManageFilterPart.SelectedItem?.ToString()
+            : ManageFilterAll;
+        _cbManageFilterPart.Items.Clear();
+        _cbManageFilterPart.Items.Add(ManageFilterAll);
+        foreach (var s in _svc.GetSessions().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            _cbManageFilterPart.Items.Add(s.Name);
+        _cbManageFilterPart.Items.Add(ManageFilterUnclassified);
+        var idx = 0;
+        for (var i = 0; i < _cbManageFilterPart.Items.Count; i++)
         {
-            var partLabel = string.IsNullOrWhiteSpace(w.SessionNames) ? "Chưa phân loại" : w.SessionNames;
-            var i = _dgvAll.Rows.Add(w.English, w.PartOfSpeech, w.Meaning1, w.Meaning2 ?? "", partLabel);
-            _dgvAll.Rows[i].Tag = w.Id;
+            if (string.Equals(_cbManageFilterPart.Items[i]?.ToString(), prev, StringComparison.OrdinalIgnoreCase))
+            {
+                idx = i;
+                break;
+            }
         }
 
+        _cbManageFilterPart.SelectedIndex = idx;
+        _cbManageFilterPart.SelectedIndexChanged += OnManageFilterPartChanged;
+    }
+
+    private static bool WordMatchesManagePartFilter(WordRow w, string filter)
+    {
+        if (filter == ManageFilterAll) return true;
+        var names = w.SessionNames.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (filter == ManageFilterUnclassified)
+            return names.Length == 0;
+        return names.Contains(filter, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void ApplyManageGridFilter()
+    {
+        _dgvAll.Rows.Clear();
+        var filter = _cbManageFilterPart.SelectedItem?.ToString() ?? ManageFilterAll;
+        foreach (var w in _manageWordsCache)
+        {
+            if (!WordMatchesManagePartFilter(w, filter))
+                continue;
+            var i = _dgvAll.Rows.Add(w.English, w.PartOfSpeech, w.Meaning1, w.Meaning2 ?? "");
+            _dgvAll.Rows[i].Tag = w.Id;
+        }
+    }
+
+    private void RefreshManageGrid()
+    {
+        _manageWordsCache.Clear();
+        _manageWordsCache.AddRange(_svc.GetAllWordsForGrid());
+        PopulateManagePartFilterCombo();
+        ApplyManageGridFilter();
         SessionPicker.RefreshSessionList(_clbManageSessions, _svc);
+    }
+
+    private void OnPendingGridColumnHeaderMouseClick(object? sender, DataGridViewCellMouseEventArgs e)
+    {
+        if (e.ColumnIndex < 0 || e.Button != MouseButtons.Left) return;
+        if (_dgvPending.Columns[e.ColumnIndex].Name != "Chon") return;
+        SetAllPendingCheckboxes(!AllPendingRowsChecked());
+    }
+
+    private void OnPendingGridCellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex != -1) return;
+        if (e.ColumnIndex < 0 || _dgvPending.Columns[e.ColumnIndex].Name != "Chon") return;
+
+        e.Paint(e.CellBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border);
+
+        var g = e.Graphics!;
+        var chk = GetPendingChonHeaderCheckBoxState();
+        var sz = CheckBoxRenderer.GetGlyphSize(g, System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal);
+        var x = e.CellBounds.Left + 4;
+        var y = e.CellBounds.Top + (e.CellBounds.Height - sz.Height) / 2;
+        CheckBoxRenderer.DrawCheckBox(g, new Point(x, y), chk);
+        var textLeft = x + sz.Width + 4;
+        var cs = e.CellStyle ?? _dgvPending.ColumnHeadersDefaultCellStyle;
+        var headerFont = cs.Font ?? _dgvPending.Font;
+        var headerFore = cs.ForeColor;
+        TextRenderer.DrawText(g, "Chọn", headerFont,
+            new Rectangle(textLeft, e.CellBounds.Top, e.CellBounds.Right - textLeft - 4, e.CellBounds.Height),
+            headerFore,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        e.Handled = true;
+    }
+
+    private System.Windows.Forms.VisualStyles.CheckBoxState GetPendingChonHeaderCheckBoxState()
+    {
+        var n = _dgvPending.Rows.Count;
+        if (n == 0)
+            return System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+        var checkedCount = 0;
+        foreach (DataGridViewRow row in _dgvPending.Rows)
+        {
+            if (row.Cells["Chon"].Value is bool b && b)
+                checkedCount++;
+        }
+
+        if (checkedCount == 0) return System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+        if (checkedCount == n) return System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal;
+        return System.Windows.Forms.VisualStyles.CheckBoxState.MixedNormal;
+    }
+
+    private void OnPendingGridCellValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (_suppressPendingChonHeaderRefresh) return;
+        if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+        if (_dgvPending.Columns[e.ColumnIndex].Name != "Chon") return;
+        InvalidatePendingChonHeader();
+    }
+
+    private void OnPendingGridCurrentCellDirtyStateChanged(object? sender, EventArgs e)
+    {
+        if (!_dgvPending.IsCurrentCellDirty) return;
+        if (_dgvPending.CurrentCell?.OwningColumn is not { Name: "Chon" }) return;
+        _dgvPending.CommitEdit(DataGridViewDataErrorContexts.Commit);
+    }
+
+    private void InvalidatePendingChonHeader()
+    {
+        if (_dgvPending.Columns["Chon"] is not { } chonCol) return;
+        _dgvPending.InvalidateCell(chonCol.Index, -1);
+    }
+
+    private bool AllPendingRowsChecked()
+    {
+        if (_dgvPending.Rows.Count == 0) return false;
+        foreach (DataGridViewRow row in _dgvPending.Rows)
+        {
+            if (row.Cells["Chon"].Value is not bool b || !b)
+                return false;
+        }
+
+        return true;
+    }
+
+    private void SetAllPendingCheckboxes(bool value)
+    {
+        _suppressPendingChonHeaderRefresh = true;
+        try
+        {
+            foreach (DataGridViewRow row in _dgvPending.Rows)
+                row.Cells["Chon"].Value = value;
+        }
+        finally
+        {
+            _suppressPendingChonHeaderRefresh = false;
+            InvalidatePendingChonHeader();
+        }
     }
 
     private void RefreshPendingGrid()
@@ -311,6 +489,7 @@ public sealed class ManageVocabularyControl : UserControl
         _dgvPending.Rows.Clear();
         foreach (var p in _pending)
             _dgvPending.Rows.Add(false, p.English, p.PartOfSpeech, p.Meaning1, p.Meaning2);
+        InvalidatePendingChonHeader();
     }
 
     private void AddNewSessionFromText()
@@ -408,27 +587,37 @@ public sealed class ManageVocabularyControl : UserControl
         RefreshPendingGrid();
     }
 
-    private void ImportExcel()
+    private async void ImportExcel()
     {
         using var ofd = new OpenFileDialog { Filter = "Excel|*.xlsx;*.xlsm", Title = "Chọn file Excel" };
-        if (ofd.ShowDialog() != DialogResult.OK) return;
+        if (ofd.ShowDialog(Owner) != DialogResult.OK) return;
+
+        using var wait = UiHelpers.CreatePleaseWaitForm(
+            "Đang đọc file Excel…\nVui lòng đợi trong giây lát.",
+            FindForm());
+        wait.Show(this);
+        List<PendingWord> rows;
         try
         {
-            var rows = ExcelImportService.ReadPendingWords(ofd.FileName);
-            if (rows.Count == 0)
-            {
-                MessageBox.Show("Không đọc được dòng dữ liệu nào (bỏ qua dòng trống / thiếu từ).", "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            _pending.AddRange(rows);
-            RefreshPendingGrid();
-            MessageBox.Show($"Đã thêm {rows.Count} dòng vào danh sách chờ. Hãy kiểm tra và tick phần (session), rồi bấm «Đồng ý nạp».", "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            rows = await Task.Run(() => ExcelImportService.ReadPendingWords(ofd.FileName));
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Lỗi đọc Excel: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            wait.Close();
+            MessageBox.Show(Owner, "Lỗi đọc Excel: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
+
+        wait.Close();
+        if (rows.Count == 0)
+        {
+            MessageBox.Show(Owner, "Không đọc được dòng dữ liệu nào (bỏ qua dòng trống / thiếu từ).", "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _pending.AddRange(rows);
+        RefreshPendingGrid();
+        MessageBox.Show(Owner, $"Đã thêm {rows.Count} dòng vào danh sách chờ. Hãy kiểm tra và tick phần (session), rồi bấm «Đồng ý nạp».", "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void CommitPending()

@@ -42,6 +42,11 @@ public sealed class MainForm : Form
             manage.OnDatabaseReset();
             RefreshOtherSessionLists();
         };
+        settings.DataDirectoryChanged += (_, _) =>
+        {
+            manage.RefreshGrids();
+            RefreshOtherSessionLists();
+        };
 
         var tabs = new TabControl
         {

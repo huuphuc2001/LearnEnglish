@@ -13,6 +13,7 @@ public static class UiHelpers
         b.Cursor = Cursors.Hand;
         b.Height = 34;
         b.Padding = new Padding(12, 0, 12, 0);
+        b.AutoSize = true;
     }
 
     public static void StyleGhostButton(Button b)
@@ -23,6 +24,7 @@ public static class UiHelpers
         b.FlatAppearance.BorderColor = AppColors.Primary;
         b.Cursor = Cursors.Hand;
         b.Height = 34;
+        b.AutoSize = true;
     }
 
     public static void EnableDoubleBuffer(DataGridView dgv)
@@ -51,7 +53,6 @@ public static class UiHelpers
         dgv.Columns.Add("PartOfSpeech", "Loại");
         dgv.Columns.Add("Meaning1", "Nghĩa 1");
         dgv.Columns.Add("Meaning2", "Nghĩa 2");
-        dgv.Columns.Add("SessionNames", "Phần");
         return dgv;
     }
 
@@ -114,5 +115,52 @@ public static class UiHelpers
         f.AcceptButton = ok;
         f.CancelButton = cancel;
         return f.ShowDialog(owner) == DialogResult.OK ? tb.Text.Trim() : null;
+    }
+
+    /// <summary>
+    /// Form không chặn: gọi <see cref="Form.Show(System.Windows.Forms.IWin32Window?)"/>, chạy việc nặng bằng <c>await Task.Run</c>, rồi đóng form.
+    /// </summary>
+    public static Form CreatePleaseWaitForm(string message, Form? owner)
+    {
+        var f = new Form
+        {
+            Text = "Đang tải",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ControlBox = false,
+            ShowInTaskbar = false,
+            StartPosition = owner is not null ? FormStartPosition.CenterParent : FormStartPosition.CenterScreen,
+            ClientSize = new Size(380, 108),
+            BackColor = AppColors.Bg,
+            Font = new Font("Segoe UI", 10f)
+        };
+        if (owner is not null)
+            f.Owner = owner;
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            Padding = new Padding(16, 14, 16, 12)
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
+        layout.Controls.Add(new Label
+        {
+            Text = message,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter
+        }, 0, 0);
+        var bar = new ProgressBar
+        {
+            Dock = DockStyle.Fill,
+            Style = ProgressBarStyle.Marquee,
+            MarqueeAnimationSpeed = 40
+        };
+        layout.Controls.Add(bar, 0, 1);
+        f.Controls.Add(layout);
+        return f;
     }
 }
