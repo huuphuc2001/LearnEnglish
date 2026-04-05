@@ -1,0 +1,24 @@
+## Visual Studio / VS Code / Cursor
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Build
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+*.pdb
+
+## NuGet
+*.nupkg
+**/packages/
+
+## SQLite (local DB — tùy bạn có muốn commit hay không)
+# *.db
+
+## OS
+Thumbs.db
+Desktop.ini
