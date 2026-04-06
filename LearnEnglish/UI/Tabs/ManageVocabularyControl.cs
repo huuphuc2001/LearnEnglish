@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using LearnEnglish.Models;
 using LearnEnglish.Services;
 
@@ -9,6 +11,7 @@ public sealed class ManageVocabularyControl : UserControl
     private DataGridView _dgvAll = null!;
     private DataGridView _dgvPending = null!;
     private ComboBox _cbManageFilterPart = null!;
+    private TextBox _tbManageSearch = null!;
     private readonly List<PendingWord> _pending = new();
     private readonly List<WordRow> _manageWordsCache = new();
     private bool _suppressPendingChonHeaderRefresh;
@@ -79,12 +82,13 @@ public sealed class ManageVocabularyControl : UserControl
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 58f));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 42f));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
 
         var left = new GroupBox { Text = "Từ đã lưu trong cơ sở dữ liệu", Dock = DockStyle.Fill, Padding = new Padding(10) };
-        var leftLay = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+        var leftLay = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1 };
+        leftLay.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
         leftLay.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
         leftLay.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
         leftLay.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
@@ -98,14 +102,29 @@ public sealed class ManageVocabularyControl : UserControl
         _cbManageFilterPart.SelectedIndexChanged += OnManageFilterPartChanged;
         filterRow.Controls.Add(_cbManageFilterPart, 1, 0);
         leftLay.Controls.Add(filterRow, 0, 0);
+
+        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(0, 0, 0, 4) };
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108f));
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        searchRow.Controls.Add(new Label { Text = "Tìm kiếm:", TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, 0);
+        _tbManageSearch = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 2, 0, 0),
+            PlaceholderText = "Từ tiếng Anh hoặc nghĩa tiếng Việt…"
+        };
+        _tbManageSearch.TextChanged += (_, _) => ApplyManageGridFilter();
+        searchRow.Controls.Add(_tbManageSearch, 1, 0);
+        leftLay.Controls.Add(searchRow, 0, 1);
+
         _dgvAll = UiHelpers.CreateWordGrid();
         leftLay.Controls.Add(UiHelpers.MakeButtonRow(new (string text, EventHandler click)[]
         {
             ("Làm mới danh sách", (_, _) => RefreshManageGrid()),
             ("Sửa từ đang chọn", (_, _) => EditSelectedWord()),
             ("Xóa từ đang chọn", (_, _) => DeleteSelectedWord())
-        }), 0, 1);
-        leftLay.Controls.Add(_dgvAll, 0, 2);
+        }), 0, 2);
+        leftLay.Controls.Add(_dgvAll, 0, 3);
         left.Controls.Add(leftLay);
         root.Controls.Add(left, 0, 0);
 
@@ -320,10 +339,20 @@ public sealed class ManageVocabularyControl : UserControl
         rightTop.Controls.Add(gbShell);
         root.Controls.Add(rightTop, 1, 0);
 
-        var hint = new GroupBox { Text = "Định dạng Excel (sheet 1)", Dock = DockStyle.Fill, Padding = new Padding(10) };
+        var hint = new GroupBox
+        {
+            Text = "Định dạng Excel (sheet 1)",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(10),
+            Margin = new Padding(0, 8, 0, 0)
+        };
         hint.Controls.Add(new Label
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            MaximumSize = new Size(2000, 0),
             Text = "Dòng 1: tiêu đề (bỏ qua). Từ dòng 2:\nA = Từ tiếng Anh | B = Loại từ | C = Nghĩa tiếng Việt 1 | D = Nghĩa 2 (tuỳ chọn).\nSau import, kiểm tra bảng chờ bên phải rồi bấm «Đồng ý nạp» — chỉ lúc đó dữ liệu mới vào SQLite."
         });
         root.Controls.Add(hint, 0, 1);
@@ -366,13 +395,51 @@ public sealed class ManageVocabularyControl : UserControl
         return names.Contains(filter, StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// So khớp tìm kiếm: không phân biệt hoa thường và bỏ dấu tiếng Việt (ví dụ «tỉ mỉ» khớp «ti mi»).
+    /// </summary>
+    private static string FoldSearchText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var normalized = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(normalized.Length);
+        foreach (var c in normalized)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+                sb.Append(c);
+        }
+
+        var s = sb.ToString().Normalize(NormalizationForm.FormC);
+        return s.Replace("đ", "d", StringComparison.Ordinal).Replace("Đ", "D", StringComparison.Ordinal);
+    }
+
+    private static bool ContainsFolded(string haystack, string needleFolded)
+    {
+        if (needleFolded.Length == 0) return true;
+        return FoldSearchText(haystack).Contains(needleFolded, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool WordMatchesTextSearch(WordRow w, string query)
+    {
+        query = query.Trim();
+        if (query.Length == 0) return true;
+        var q = FoldSearchText(query);
+        var m2 = w.Meaning2 ?? "";
+        return ContainsFolded(w.English, q)
+               || ContainsFolded(w.Meaning1, q)
+               || ContainsFolded(m2, q);
+    }
+
     private void ApplyManageGridFilter()
     {
         _dgvAll.Rows.Clear();
         var filter = _cbManageFilterPart.SelectedItem?.ToString() ?? ManageFilterAll;
+        var q = _tbManageSearch?.Text ?? "";
         foreach (var w in _manageWordsCache)
         {
             if (!WordMatchesManagePartFilter(w, filter))
+                continue;
+            if (!WordMatchesTextSearch(w, q))
                 continue;
             var i = _dgvAll.Rows.Add(w.English, w.PartOfSpeech, w.Meaning1, w.Meaning2 ?? "");
             _dgvAll.Rows[i].Tag = w.Id;
